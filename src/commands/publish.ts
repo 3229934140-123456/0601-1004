@@ -119,22 +119,37 @@ export function registerPublishCommand(program: Command): void {
             }
 
             if (options.schedule) {
-              article.scheduledAt = options.schedule;
+              const scheduled = dayjs(options.schedule);
+              if (!scheduled.isValid()) {
+                throw new Error(`无效的时间格式: ${options.schedule}`);
+              }
+              article.scheduledAt = scheduled.toISOString();
               article.status = 'draft';
+              storage.saveArticle(article);
+
+              storage.addPublishRecord({
+                articleId: article.id,
+                articleTitle: article.title,
+                status: 'pending',
+                version: article.version,
+                rollbackAvailable: false,
+                errorMessage: `定时发布: ${options.schedule}`,
+              });
             } else {
               article.status = 'published';
               article.publishedAt = dayjs().toISOString();
               article.version++;
-            }
-            storage.saveArticle(article);
+              article.scheduledAt = undefined;
+              storage.saveArticle(article);
 
-            storage.addPublishRecord({
-              articleId: article.id,
-              articleTitle: article.title,
-              status: 'success',
-              version: article.version,
-              rollbackAvailable: !options.schedule,
-            });
+              storage.addPublishRecord({
+                articleId: article.id,
+                articleTitle: article.title,
+                status: 'success',
+                version: article.version,
+                rollbackAvailable: true,
+              });
+            }
 
             successCount++;
           } catch (err) {
@@ -254,12 +269,18 @@ export function registerPublishCommand(program: Command): void {
   publish
     .command('schedule')
     .description('查看定时发布计划')
-    .action(() => {
+    .option('--retry-expired', '立即补发所有已过期的定时任务')
+    .action(async (options) => {
       try {
         storage.ensureInitialized();
         const articles = storage
           .getArticles()
-          .filter((a) => a.scheduledAt && a.status !== 'published');
+          .filter(
+            (a) =>
+              a.scheduledAt &&
+              a.status !== 'published' &&
+              a.status !== 'failed'
+          );
 
         if (articles.length === 0) {
           logger.info('没有定时发布计划');
@@ -272,6 +293,14 @@ export function registerPublishCommand(program: Command): void {
             new Date(b.scheduledAt!).getTime()
         );
 
+        const now = dayjs();
+        const expired = articles.filter((a) =>
+          dayjs(a.scheduledAt).isBefore(now)
+        );
+        const waiting = articles.filter((a) =>
+          dayjs(a.scheduledAt).isAfter(now)
+        );
+
         logger.title(`定时发布计划 (${articles.length} 篇)`);
 
         const table = logger.createTable([
@@ -281,7 +310,6 @@ export function registerPublishCommand(program: Command): void {
           '状态',
         ]);
 
-        const now = dayjs();
         for (const article of articles) {
           const scheduled = dayjs(article.scheduledAt);
           const isPast = scheduled.isBefore(now);
@@ -299,10 +327,44 @@ export function registerPublishCommand(program: Command): void {
         }
 
         console.log(table.toString());
+
+        if (expired.length > 0) {
+          console.log('');
+          console.log(
+            chalk.yellow(
+              `  有 ${expired.length} 篇已过期，运行 `
+            ) +
+              chalk.cyan.bold('cpub publish run-schedule') +
+              chalk.yellow(' 立即补发')
+          );
+
+          if (options.retryExpired) {
+            console.log('');
+            await runScheduledPublish(true);
+          }
+        }
       } catch (err) {
         const message =
           err instanceof Error ? err.message : String(err);
         logger.error(message);
+        process.exit(1);
+      }
+    });
+
+  publish
+    .command('run-schedule')
+    .description('执行已到时间的定时发布任务')
+    .option('--all', '补发所有过期任务（含过期很久的）', false)
+    .option('--dry-run', '预览执行结果，不实际发布', false)
+    .option('--force', '跳过校验强制发布', false)
+    .action(async (options) => {
+      try {
+        storage.ensureInitialized();
+        await runScheduledPublish(options.all, options.dryRun, options.force);
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : String(err);
+        logger.error(`执行失败: ${message}`);
         process.exit(1);
       }
     });
@@ -399,4 +461,149 @@ function formatDuration(seconds: number): string {
   const days = Math.floor(seconds / 86400);
   const hours = Math.floor((seconds % 86400) / 3600);
   return `${days} 天 ${hours} 小时`;
+}
+
+async function runScheduledPublish(
+  includeAllExpired: boolean = true,
+  dryRun: boolean = false,
+  force: boolean = false
+): Promise<void> {
+  const now = dayjs();
+  let scheduledArticles = storage
+    .getArticles()
+    .filter(
+      (a) =>
+        a.scheduledAt &&
+        a.status !== 'published' &&
+        dayjs(a.scheduledAt).isBefore(now)
+    );
+
+  if (!includeAllExpired) {
+    scheduledArticles = scheduledArticles.filter((a) => {
+      const scheduled = dayjs(a.scheduledAt);
+      const diffHours = now.diff(scheduled, 'hour');
+      return diffHours <= 24;
+    });
+  }
+
+  if (scheduledArticles.length === 0) {
+    logger.info('没有到期的定时发布任务');
+    return;
+  }
+
+  scheduledArticles.sort(
+    (a, b) =>
+      new Date(a.scheduledAt!).getTime() -
+      new Date(b.scheduledAt!).getTime()
+  );
+
+  const config = storage.getConfig();
+  const total = scheduledArticles.length;
+  let successCount = 0;
+  let failCount = 0;
+  const failures: { title: string; reason: string }[] = [];
+
+  logger.title(
+    `定时发布执行 ${dryRun ? '(预览模式)' : ''} (${total} 篇)`
+  );
+
+  const spinner = ora(dryRun ? '检查中...' : '发布中...').start();
+
+  for (let i = 0; i < scheduledArticles.length; i++) {
+    const article = scheduledArticles[i];
+    spinner.text = `${dryRun ? '检查' : '发布'}中 (${i + 1}/${total}): ${article.title}`;
+
+    try {
+      if (!force) {
+        const checkResult = checkArticle(article, config);
+        if (!checkResult.passed) {
+          throw new Error(
+            `校验失败: ${checkResult.errors[0]?.message || '未知错误'}`
+          );
+        }
+      }
+
+      if (dryRun) {
+        successCount++;
+      } else {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+
+        article.status = 'published';
+        article.publishedAt = now.toISOString();
+        article.version++;
+        article.failReason = undefined;
+        article.scheduledAt = undefined;
+        storage.saveArticle(article);
+
+        storage.addPublishRecord({
+          articleId: article.id,
+          articleTitle: article.title,
+          status: 'success',
+          version: article.version,
+          rollbackAvailable: true,
+          errorMessage: '定时发布执行成功',
+        });
+
+        successCount++;
+      }
+    } catch (err) {
+      failCount++;
+      const reason =
+        err instanceof Error ? err.message : String(err);
+      failures.push({ title: article.title, reason });
+
+      if (!dryRun) {
+        article.status = 'failed';
+        article.failReason = reason;
+        storage.saveArticle(article);
+
+        storage.addPublishRecord({
+          articleId: article.id,
+          articleTitle: article.title,
+          status: 'failed',
+          version: article.version,
+          errorMessage: reason,
+          rollbackAvailable: false,
+        });
+      }
+    }
+  }
+
+  spinner.stop();
+
+  console.log('');
+  if (dryRun) {
+    logger.info('预览完成');
+    console.log(`  ${chalk.green('预计成功:')} ${successCount} 篇`);
+    console.log(`  ${chalk.red('预计失败:')} ${failCount} 篇`);
+    console.log(
+      chalk.gray('  去掉 --dry-run 参数后将实际执行发布')
+    );
+  } else {
+    logger.success('定时发布执行完成');
+    console.log(`  ${chalk.green('成功:')} ${successCount} 篇`);
+    console.log(`  ${chalk.red('失败:')} ${failCount} 篇`);
+  }
+
+  if (failures.length > 0) {
+    console.log('');
+    console.log(chalk.bold.red('  失败详情:'));
+    for (const f of failures) {
+      console.log(
+        `    ${chalk.red('✗')} ${f.title}`
+      );
+      console.log(
+        `      ${chalk.gray(f.reason)}`
+      );
+    }
+  }
+
+  if (!dryRun && successCount > 0) {
+    console.log('');
+    console.log(
+      chalk.gray(
+        `  提示: 运行 cpub publish progress 查看完整发布记录`
+      )
+    );
+  }
 }

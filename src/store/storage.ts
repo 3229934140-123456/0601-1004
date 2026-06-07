@@ -128,6 +128,30 @@ export class Storage {
     );
   }
 
+  getCategoriesWithCount(): (Category & { articleCount: number; publishedCount: number; draftCount: number })[] {
+    this.ensureInitialized();
+    const categories = this.getCategories();
+    const articles = this.getArticles();
+
+    return categories.map((cat) => {
+      const catArticles = articles.filter(
+        (a) => a.category === cat.slug
+      );
+      const publishedCount = catArticles.filter(
+        (a) => a.status === 'published'
+      ).length;
+      const draftCount = catArticles.filter(
+        (a) => a.status === 'draft'
+      ).length;
+      return {
+        ...cat,
+        articleCount: catArticles.length,
+        publishedCount,
+        draftCount,
+      };
+    });
+  }
+
   saveCategories(categories: Category[]): void {
     this.writeJSON(
       path.join(this.basePath, CATEGORIES_FILE),

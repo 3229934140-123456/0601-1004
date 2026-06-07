@@ -153,14 +153,16 @@ export function registerDraftCommand(program: Command): void {
           return;
         }
 
-        const categories = storage.getCategories();
+        const categories = storage.getCategoriesWithCount();
         logger.title(`栏目列表 (${categories.length} 个)`);
 
         const table = logger.createTable([
           'ID',
           '名称',
           'Slug',
-          '文章数',
+          '文章总数',
+          '已发布',
+          '草稿',
           '描述',
         ]);
 
@@ -170,6 +172,8 @@ export function registerDraftCommand(program: Command): void {
             cat.name,
             cat.slug,
             String(cat.articleCount),
+            chalk.green(String(cat.publishedCount)),
+            chalk.gray(String(cat.draftCount)),
             cat.description || '-',
           ]);
         }
