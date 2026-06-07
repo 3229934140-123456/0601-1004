@@ -1,0 +1,33 @@
+{
+  "name": "content-pub-cli",
+  "version": "1.0.0",
+  "description": "内容发布命令行工具 - 用于运营编辑在终端完成文章整理、校验和批量发布",
+  "bin": {
+    "cpub": "./dist/index.js"
+  },
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "dev": "ts-node src/index.ts",
+    "start": "node dist/index.js"
+  },
+  "keywords": ["cli", "content", "publish", "cms"],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "commander": "^11.1.0",
+    "chalk": "^4.1.2",
+    "ora": "^5.4.1",
+    "inquirer": "^8.2.6",
+    "cli-table3": "^0.6.3",
+    "dayjs": "^1.11.10",
+    "uuid": "^9.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.10.0",
+    "@types/uuid": "^9.0.7",
+    "@types/inquirer": "^8.2.10",
+    "typescript": "^5.3.2",
+    "ts-node": "^10.9.1"
+  }
+}

@@ -1,0 +1,402 @@
+import { Command } from 'commander';
+import chalk from 'chalk';
+import ora from 'ora';
+import dayjs from 'dayjs';
+import { storage } from '../store/storage';
+import * as logger from '../utils/logger';
+import { checkArticle } from '../utils/checker';
+import { Article, PublishRecord } from '../types';
+
+export function registerPublishCommand(program: Command): void {
+  const publish = program
+    .command('publish')
+    .description('发布文章');
+
+  publish
+    .command('article <id>')
+    .description('发布单篇文章')
+    .option('--schedule <time>', '定时发布时间 (YYYY-MM-DD HH:mm)')
+    .option('--force', '跳过校验强制发布')
+    .action(async (id, options) => {
+      try {
+        storage.ensureInitialized();
+        const article = storage.getArticleById(id);
+
+        if (!article) {
+          logger.error(`未找到文章: ${id}`);
+          process.exit(1);
+        }
+
+        if (article.status === 'published') {
+          logger.warning('文章已发布');
+          return;
+        }
+
+        const config = storage.getConfig();
+
+        if (!options.force) {
+          const checkResult = checkArticle(article, config);
+          if (!checkResult.passed) {
+            logger.error('文章校验未通过，无法发布');
+            console.log('');
+            for (const err of checkResult.errors) {
+              console.log(`  ${chalk.red('✗')} ${err.message}`);
+            }
+            console.log('');
+            console.log(
+              chalk.gray('使用 --force 参数可跳过校验强制发布')
+            );
+            process.exit(1);
+          }
+        }
+
+        if (options.schedule) {
+          schedulePublish(article, options.schedule);
+          return;
+        }
+
+        await doPublish(article);
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : String(err);
+        logger.error(`发布失败: ${message}`);
+        process.exit(1);
+      }
+    });
+
+  publish
+    .command('batch')
+    .description('批量发布文章')
+    .option('-s, --status <status>', '发布指定状态的文章', 'reviewing')
+    .option('-c, --category <name>', '按栏目筛选')
+    .option('--schedule <time>', '定时发布时间')
+    .option('--force', '跳过校验强制发布')
+    .action(async (options) => {
+      try {
+        storage.ensureInitialized();
+        let articles = storage.getArticles();
+
+        if (options.status) {
+          articles = articles.filter(
+            (a) => a.status === options.status
+          );
+        }
+
+        if (options.category) {
+          articles = articles.filter(
+            (a) => a.category === options.category
+          );
+        }
+
+        if (articles.length === 0) {
+          logger.info('没有符合条件的文章可发布');
+          return;
+        }
+
+        logger.title(
+          `批量发布 (${articles.length} 篇)`
+        );
+
+        const config = storage.getConfig();
+        let successCount = 0;
+        let failCount = 0;
+        const failures: { title: string; reason: string }[] = [];
+
+        const spinner = ora('发布中...').start();
+
+        for (let i = 0; i < articles.length; i++) {
+          const article = articles[i];
+          spinner.text = `发布中 (${i + 1}/${articles.length}): ${article.title}`;
+
+          try {
+            if (!options.force) {
+              const checkResult = checkArticle(article, config);
+              if (!checkResult.passed) {
+                throw new Error(
+                  `校验失败: ${checkResult.errors[0]?.message || '未知错误'}`
+                );
+              }
+            }
+
+            if (options.schedule) {
+              article.scheduledAt = options.schedule;
+              article.status = 'draft';
+            } else {
+              article.status = 'published';
+              article.publishedAt = dayjs().toISOString();
+              article.version++;
+            }
+            storage.saveArticle(article);
+
+            storage.addPublishRecord({
+              articleId: article.id,
+              articleTitle: article.title,
+              status: 'success',
+              version: article.version,
+              rollbackAvailable: !options.schedule,
+            });
+
+            successCount++;
+          } catch (err) {
+            failCount++;
+            const reason =
+              err instanceof Error ? err.message : String(err);
+            failures.push({ title: article.title, reason });
+
+            article.status = 'failed';
+            article.failReason = reason;
+            storage.saveArticle(article);
+
+            storage.addPublishRecord({
+              articleId: article.id,
+              articleTitle: article.title,
+              status: 'failed',
+              version: article.version,
+              errorMessage: reason,
+              rollbackAvailable: false,
+            });
+          }
+        }
+
+        spinner.stop();
+
+        console.log('');
+        logger.success(`发布完成`);
+        console.log(`  ${chalk.green('成功:')} ${successCount} 篇`);
+        console.log(`  ${chalk.red('失败:')} ${failCount} 篇`);
+
+        if (failures.length > 0) {
+          console.log('');
+          console.log(chalk.bold.red('  失败详情:'));
+          for (const f of failures) {
+            console.log(
+              `    ${chalk.red('✗')} ${f.title}`
+            );
+            console.log(
+              `      ${chalk.gray(f.reason)}`
+            );
+          }
+        }
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : String(err);
+        logger.error(message);
+        process.exit(1);
+      }
+    });
+
+  publish
+    .command('progress')
+    .description('查看发布进度')
+    .option('--limit <n>', '显示最近 N 条记录', '10')
+    .action((options) => {
+      try {
+        storage.ensureInitialized();
+        const records = storage.getPublishRecords();
+        const limit = parseInt(options.limit, 10);
+        const recent = records.slice(0, limit);
+
+        if (recent.length === 0) {
+          logger.info('暂无发布记录');
+          return;
+        }
+
+        const total = records.length;
+        const success = records.filter(
+          (r) => r.status === 'success'
+        ).length;
+        const failed = records.filter(
+          (r) => r.status === 'failed'
+        ).length;
+        const pending = records.filter(
+          (r) => r.status === 'pending'
+        ).length;
+
+        logger.title('发布进度');
+        console.log(`  总发布次数: ${total}`);
+        console.log(
+          `  ${chalk.green('成功:')} ${success}`
+        );
+        console.log(
+          `  ${chalk.red('失败:')} ${failed}`
+        );
+        console.log(
+          `  ${chalk.yellow('待发布:')} ${pending}`
+        );
+        console.log('');
+
+        console.log(chalk.bold('最近发布记录:'));
+        const table = logger.createTable([
+          '状态',
+          '文章',
+          '版本',
+          '发布时间',
+        ]);
+
+        for (const record of recent) {
+          table.push([
+            logger.statusText(record.status),
+            logger.truncate(record.articleTitle, 30),
+            `v${record.version}`,
+            logger.formatDate(record.publishedAt),
+          ]);
+        }
+
+        console.log(table.toString());
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : String(err);
+        logger.error(message);
+        process.exit(1);
+      }
+    });
+
+  publish
+    .command('schedule')
+    .description('查看定时发布计划')
+    .action(() => {
+      try {
+        storage.ensureInitialized();
+        const articles = storage
+          .getArticles()
+          .filter((a) => a.scheduledAt && a.status !== 'published');
+
+        if (articles.length === 0) {
+          logger.info('没有定时发布计划');
+          return;
+        }
+
+        articles.sort(
+          (a, b) =>
+            new Date(a.scheduledAt!).getTime() -
+            new Date(b.scheduledAt!).getTime()
+        );
+
+        logger.title(`定时发布计划 (${articles.length} 篇)`);
+
+        const table = logger.createTable([
+          '文章标题',
+          '栏目',
+          '计划发布时间',
+          '状态',
+        ]);
+
+        const now = dayjs();
+        for (const article of articles) {
+          const scheduled = dayjs(article.scheduledAt);
+          const isPast = scheduled.isBefore(now);
+
+          table.push([
+            logger.truncate(article.title, 30),
+            article.category,
+            isPast
+              ? chalk.red(logger.formatDate(article.scheduledAt!))
+              : logger.formatDate(article.scheduledAt!),
+            isPast
+              ? chalk.red('已过期')
+              : chalk.yellow('等待中'),
+          ]);
+        }
+
+        console.log(table.toString());
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : String(err);
+        logger.error(message);
+        process.exit(1);
+      }
+    });
+}
+
+async function doPublish(article: Article): Promise<void> {
+  const spinner = ora('正在发布...').start();
+
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 800));
+
+    article.status = 'published';
+    article.publishedAt = dayjs().toISOString();
+    article.version++;
+    article.views = 0;
+    article.likes = 0;
+    article.comments = 0;
+    storage.saveArticle(article);
+
+    storage.addPublishRecord({
+      articleId: article.id,
+      articleTitle: article.title,
+      status: 'success',
+      version: article.version,
+      rollbackAvailable: true,
+    });
+
+    spinner.stop();
+    logger.success('发布成功！');
+    console.log('');
+    console.log(chalk.bold('  标题: ') + article.title);
+    console.log(
+      chalk.bold('  版本: ') + `v${article.version}`
+    );
+    console.log(
+      chalk.bold('  发布时间: ') +
+        logger.formatDate(article.publishedAt!)
+    );
+  } catch (err) {
+    spinner.stop();
+    throw err;
+  }
+}
+
+function schedulePublish(article: Article, scheduleTime: string): void {
+  const scheduled = dayjs(scheduleTime);
+
+  if (!scheduled.isValid()) {
+    logger.error(`无效的时间格式: ${scheduleTime}`);
+    console.log(chalk.gray('请使用格式: YYYY-MM-DD HH:mm'));
+    process.exit(1);
+  }
+
+  const now = dayjs();
+  if (scheduled.isBefore(now)) {
+    logger.error('定时发布时间不能早于当前时间');
+    process.exit(1);
+  }
+
+  article.scheduledAt = scheduled.toISOString();
+  article.status = 'draft';
+  storage.saveArticle(article);
+
+  storage.addPublishRecord({
+    articleId: article.id,
+    articleTitle: article.title,
+    status: 'pending',
+    version: article.version,
+    rollbackAvailable: false,
+  });
+
+  logger.success('已加入定时发布计划');
+  console.log('');
+  console.log(chalk.bold('  文章: ') + article.title);
+  console.log(
+    chalk.bold('  计划发布: ') +
+      chalk.yellow(logger.formatDate(article.scheduledAt))
+  );
+  console.log(
+    chalk.gray(
+      `  距离发布还有: ${formatDuration(scheduled.diff(now, 'second'))}`
+    )
+  );
+}
+
+function formatDuration(seconds: number): string {
+  if (seconds < 60) return `${seconds} 秒`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} 分钟`;
+  if (seconds < 86400) {
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor((seconds % 3600) / 60);
+    return `${hours} 小时 ${minutes} 分`;
+  }
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  return `${days} 天 ${hours} 小时`;
+}
