@@ -1,0 +1,32 @@
+[
+  {
+    "articleId": "d2dc20c2-a162-4e43-8e54-4b92c315f9a8",
+    "articleTitle": "618 大促数据复盘",
+    "status": "success",
+    "version": 2,
+    "rollbackAvailable": true,
+    "errorMessage": "定时发布执行成功",
+    "id": "949f5b5f-6336-44a9-bbda-387e4b745836",
+    "publishedAt": "2026-06-07T19:46:14.981Z"
+  },
+  {
+    "articleId": "cecd5965-f312-47f3-af83-18579e08a30b",
+    "articleTitle": "微服务架构最佳实践",
+    "status": "pending",
+    "version": 1,
+    "rollbackAvailable": false,
+    "errorMessage": "定时发布: 2026-06-10 03:46",
+    "id": "661c5758-6ea0-4a9a-ae2b-0be628bcb1e4",
+    "publishedAt": "2026-06-07T19:46:14.330Z"
+  },
+  {
+    "articleId": "d2dc20c2-a162-4e43-8e54-4b92c315f9a8",
+    "articleTitle": "618 大促数据复盘",
+    "status": "pending",
+    "version": 1,
+    "rollbackAvailable": false,
+    "errorMessage": "定时发布: 2026-06-08 02:46",
+    "id": "97c5e67b-4d8b-48c7-8405-e66ab21858db",
+    "publishedAt": "2026-06-07T19:46:14.329Z"
+  }
+]

@@ -94,12 +94,12 @@ export function registerDraftCommand(program: Command): void {
         storage.ensureInitialized();
 
         if (options.dir) {
-          await importFromDir(options.dir);
+          await importFromDir(options.dir, options.category);
           return;
         }
 
         if (options.file) {
-          await importFromFile(options.file);
+          await importFromFile(options.file, options.category);
           return;
         }
 
@@ -310,7 +310,7 @@ async function createInteractive(options: {
   );
 }
 
-async function importFromFile(filePath: string): Promise<void> {
+async function importFromFile(filePath: string, category?: string): Promise<void> {
   const absPath = path.resolve(filePath);
 
   if (!fs.existsSync(absPath)) {
@@ -328,13 +328,15 @@ async function importFromFile(filePath: string): Promise<void> {
     tags: material.tags,
     summary: material.summary,
     authorId: config.defaultAuthorId,
+    category,
   });
 
   logger.success(`从文件导入成功: ${material.title}`);
+  console.log(chalk.gray(`  栏目: ${article.category}`));
   console.log(chalk.gray(`  文章 ID: ${article.id}`));
 }
 
-async function importFromDir(dirPath: string): Promise<void> {
+async function importFromDir(dirPath: string, category?: string): Promise<void> {
   const absPath = path.resolve(dirPath);
 
   if (!fs.existsSync(absPath)) {
@@ -364,6 +366,7 @@ async function importFromDir(dirPath: string): Promise<void> {
         tags: material.tags,
         summary: material.summary,
         authorId: config.defaultAuthorId,
+        category,
       });
       count++;
     } catch (e) {
@@ -372,6 +375,9 @@ async function importFromDir(dirPath: string): Promise<void> {
   }
 
   logger.success(`批量导入完成，成功 ${count} 篇，共 ${files.length} 个文件`);
+  if (category) {
+    console.log(chalk.gray(`  目标栏目: ${category}`));
+  }
 }
 
 function showArticleDetail(article: Article): void {

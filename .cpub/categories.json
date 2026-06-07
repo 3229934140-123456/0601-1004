@@ -1,0 +1,16 @@
+[
+  {
+    "id": "6a3d9a9a-3eac-4989-9fb5-6ef3a167a66f",
+    "name": "默认栏目",
+    "slug": "default",
+    "description": "默认栏目",
+    "articleCount": 0
+  },
+  {
+    "id": "363b45ab-b16d-410f-9816-01f3f85ca252",
+    "name": "技术专栏",
+    "slug": "tech",
+    "description": "技术干货文章专栏",
+    "articleCount": 0
+  }
+]

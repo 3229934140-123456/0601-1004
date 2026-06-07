@@ -1,0 +1,18 @@
+{
+  "id": "cecd5965-f312-47f3-af83-18579e08a30b",
+  "title": "微服务架构最佳实践",
+  "content": "---\ntitle: 技术分享：微服务架构最佳实践\ntags: 技术,架构,微服务\n---\n\n\n本文介绍了我们在微服务架构演进过程中总结的最佳实践。\n\n## 服务拆分原则\n按业务域拆分，单一职责，避免跨服务事务。\n\n## 服务治理\n服务注册、配置中心、链路追踪三件套必不可少。",
+  "summary": "---\ntitle: 技术分享：微服务架构最佳实践\ntags: 技术,架构,微服务\n---",
+  "author": "默认作者",
+  "authorId": "author-default",
+  "category": "tech",
+  "tags": [],
+  "status": "draft",
+  "version": 1,
+  "createdAt": "2026-06-07T19:46:14.322Z",
+  "updatedAt": "2026-06-07T19:46:14.329Z",
+  "views": 0,
+  "likes": 0,
+  "comments": 0,
+  "scheduledAt": "2026-06-09T19:46:14.327Z"
+}

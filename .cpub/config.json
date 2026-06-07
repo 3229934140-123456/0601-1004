@@ -1,0 +1,38 @@
+{
+  "workspace": "D:\\trae-bz\\TraeProjects\\1004\\.cpub",
+  "previewBaseUrl": "https://preview.example.com",
+  "publishBaseUrl": "https://www.example.com",
+  "titleMaxLength": 50,
+  "titleMinLength": 5,
+  "coverRequired": true,
+  "coverMaxSizeKB": 2048,
+  "coverAllowedTypes": [
+    ".jpg",
+    ".jpeg",
+    ".png",
+    ".gif",
+    ".webp"
+  ],
+  "sensitiveWords": {
+    "words": [
+      "敏感词1",
+      "敏感词2",
+      "违禁词"
+    ],
+    "replaceWith": "***"
+  },
+  "linkReplaceRules": [
+    {
+      "pattern": "old-domain.com",
+      "replacement": "new-domain.com"
+    }
+  ],
+  "authors": [
+    {
+      "id": "author-default",
+      "name": "默认作者",
+      "bio": "官方账号"
+    }
+  ],
+  "defaultAuthorId": "author-default"
+}

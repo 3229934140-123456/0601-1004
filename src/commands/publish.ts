@@ -207,51 +207,74 @@ export function registerPublishCommand(program: Command): void {
     .action((options) => {
       try {
         storage.ensureInitialized();
+        const articles = storage.getArticles();
         const records = storage.getPublishRecords();
         const limit = parseInt(options.limit, 10);
         const recent = records.slice(0, limit);
 
-        if (recent.length === 0) {
-          logger.info('暂无发布记录');
-          return;
-        }
+        const pendingCount = articles.filter(
+          (a) =>
+            a.scheduledAt &&
+            a.status !== 'published' &&
+            a.status !== 'failed'
+        ).length;
 
-        const total = records.length;
-        const success = records.filter(
+        const successRecords = records.filter(
           (r) => r.status === 'success'
-        ).length;
-        const failed = records.filter(
+        );
+        const failedRecords = records.filter(
           (r) => r.status === 'failed'
-        ).length;
-        const pending = records.filter(
-          (r) => r.status === 'pending'
-        ).length;
+        );
+        const actualRecords = [...successRecords, ...failedRecords].sort(
+          (a, b) =>
+            new Date(b.publishedAt).getTime() -
+            new Date(a.publishedAt).getTime()
+        );
+        const recentActual = actualRecords.slice(0, limit);
 
         logger.title('发布进度');
-        console.log(`  总发布次数: ${total}`);
+        console.log(`  总发布次数: ${actualRecords.length}`);
         console.log(
-          `  ${chalk.green('成功:')} ${success}`
+          `  ${chalk.green('成功:')} ${successRecords.length}`
         );
         console.log(
-          `  ${chalk.red('失败:')} ${failed}`
+          `  ${chalk.red('失败:')} ${failedRecords.length}`
         );
         console.log(
-          `  ${chalk.yellow('待发布:')} ${pending}`
+          `  ${chalk.yellow('待发布:')} ${pendingCount}`
         );
         console.log('');
 
+        if (recentActual.length === 0) {
+          console.log(chalk.gray('  暂无实际发布记录'));
+          console.log(
+            chalk.gray('  运行 cpub publish schedule 查看定时计划')
+          );
+          return;
+        }
+
         console.log(chalk.bold('最近发布记录:'));
         const table = logger.createTable([
+          '类型',
           '状态',
           '文章',
           '版本',
-          '发布时间',
+          '时间',
         ]);
 
-        for (const record of recent) {
+        for (const record of recentActual) {
+          let typeLabel = chalk.gray('直接发布');
+          if (
+            record.errorMessage &&
+            record.errorMessage.includes('定时发布执行')
+          ) {
+            typeLabel = chalk.cyan('定时执行');
+          }
+
           table.push([
+            typeLabel,
             logger.statusText(record.status),
-            logger.truncate(record.articleTitle, 30),
+            logger.truncate(record.articleTitle, 25),
             `v${record.version}`,
             logger.formatDate(record.publishedAt),
           ]);
@@ -357,10 +380,16 @@ export function registerPublishCommand(program: Command): void {
     .option('--all', '补发所有过期任务（含过期很久的）', false)
     .option('--dry-run', '预览执行结果，不实际发布', false)
     .option('--force', '跳过校验强制发布', false)
+    .option('--retry-failed', '重试之前发布失败的定时任务', false)
     .action(async (options) => {
       try {
         storage.ensureInitialized();
-        await runScheduledPublish(options.all, options.dryRun, options.force);
+        await runScheduledPublish(
+          options.all,
+          options.dryRun,
+          options.force,
+          options.retryFailed
+        );
       } catch (err) {
         const message =
           err instanceof Error ? err.message : String(err);
@@ -466,7 +495,8 @@ function formatDuration(seconds: number): string {
 async function runScheduledPublish(
   includeAllExpired: boolean = true,
   dryRun: boolean = false,
-  force: boolean = false
+  force: boolean = false,
+  retryFailed: boolean = false
 ): Promise<void> {
   const now = dayjs();
   let scheduledArticles = storage
@@ -475,6 +505,7 @@ async function runScheduledPublish(
       (a) =>
         a.scheduledAt &&
         a.status !== 'published' &&
+        (retryFailed || a.status !== 'failed') &&
         dayjs(a.scheduledAt).isBefore(now)
     );
 
@@ -484,6 +515,19 @@ async function runScheduledPublish(
       const diffHours = now.diff(scheduled, 'hour');
       return diffHours <= 24;
     });
+  }
+
+  if (retryFailed) {
+    const failedOnes = scheduledArticles.filter((a) => a.status === 'failed');
+    if (failedOnes.length > 0) {
+      for (const article of failedOnes) {
+        article.status = 'draft';
+        article.failReason = undefined;
+        if (!dryRun) {
+          storage.saveArticle(article);
+        }
+      }
+    }
   }
 
   if (scheduledArticles.length === 0) {
